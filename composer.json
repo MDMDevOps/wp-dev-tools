@@ -14,5 +14,5 @@
         "class": "Mwf\\WpDevTools\\BootstrapPlugin",
         "plugin-optional": true
     },
-    "bin": ["bin/mwf-wp"]
+    "bin": ["bin/wp-dev-tools"]
 }

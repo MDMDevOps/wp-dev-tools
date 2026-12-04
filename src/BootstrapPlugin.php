@@ -44,7 +44,7 @@ final class BootstrapPlugin implements PluginInterface, EventSubscriberInterface
             return;
         }
 
-        $command = escapeshellarg(dirname(__DIR__) . '/bin/mwf-wp') . ' bootstrap';
+        $command = escapeshellarg(dirname(__DIR__) . '/bin/wp-dev-tools') . ' bootstrap';
         if (!$this->io->isInteractive()) {
             $command .= ' --no-interaction';
         }

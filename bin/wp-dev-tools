@@ -2,13 +2,13 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage from a configured client workspace:' \
-        '  mwf-wp setup' \
-        '  mwf-wp wp <WP-CLI arguments>' \
-        '  mwf-wp configure-staging' \
-        '  mwf-wp pull <plugins|themes|mu-plugins|uploads> [--dry-run]' \
-        '  mwf-wp ssh' \
-        'From the WordPress checkout: mwf-wp bootstrap [--no-interaction]'
+    printf '%s\n' 'Usage from the WordPress checkout:' \
+        '  wp-dev-tools setup' \
+        '  wp-dev-tools wp <WP-CLI arguments>' \
+        '  wp-dev-tools configure-ssh' \
+        '  wp-dev-tools pull <plugins|themes|mu-plugins|uploads> [--dry-run]' \
+        '  wp-dev-tools ssh' \
+        '  wp-dev-tools bootstrap [--no-interaction]'
 }
 
 check_local_file() {
@@ -61,7 +61,7 @@ create_htaccess() {
 command_name="${1:-help}"
 case "$command_name" in
     help|-h|--help) usage; exit 0 ;;
-    bootstrap|setup|wp|configure-staging|pull|ssh) shift ;;
+    bootstrap|setup|wp|configure-ssh|pull|ssh) shift ;;
     *) usage >&2; exit 2 ;;
 esac
 
@@ -90,19 +90,10 @@ if [[ "$command_name" == bootstrap ]]; then
     exit 0
 fi
 
-client_dir="$PWD"
-site_file="$client_dir/.wp-dev-tools-site"
-if [[ ! -f "$site_file" ]]; then
-    printf 'Missing %s. Run from the client workspace.\n' "$site_file" >&2
+if [[ ! -f .wp-env.json ]]; then
+    printf 'Run from the WordPress checkout containing .wp-env.json.\n' >&2
     exit 2
 fi
-
-checkout="$(< "$site_file")"
-if [[ -z "$checkout" || "$checkout" == *$'\n'* || ! -f "$checkout/.wp-env.json" ]]; then
-    printf '%s must contain one path to a checkout with .wp-env.json.\n' "$site_file" >&2
-    exit 2
-fi
-cd -- "$checkout"
 
 staging_setting() {
     local key="$1" label="$2" pattern="$3"
@@ -110,7 +101,7 @@ staging_setting() {
 
     if [[ -z "$value" ]]; then
         if [[ ! -t 0 ]]; then
-            printf 'Set %s in %s or run mwf-wp configure-staging in a terminal.\n' "$key" "$env_file" >&2
+            printf 'Set %s in %s or run wp-dev-tools configure-ssh in a terminal.\n' "$key" "$env_file" >&2
             exit 2
         fi
         while true; do
@@ -130,7 +121,7 @@ staging_setting() {
 }
 
 load_staging() {
-    local env_file="$client_dir/.env" save_settings=0
+    local env_file="$PWD/.env" save_settings=0
     local root_pattern='^(/[a-zA-Z0-9_./-]*|[a-zA-Z0-9_][a-zA-Z0-9_./-]*)$'
     if [[ -L "$env_file" || ( -e "$env_file" && ! -f "$env_file" ) ]]; then
         printf 'Expected a regular file at %s.\n' "$env_file" >&2
@@ -144,7 +135,7 @@ load_staging() {
     staging_setting WP_STAGING_WORDPRESS_ROOT \
         'Staging WordPress root (absolute or relative to the SSH home, no spaces)' "$root_pattern"
 
-    if [[ "$save_settings" == 1 || ( "$command_name" == configure-staging && ! -f "$env_file" ) ]]; then
+    if [[ "$save_settings" == 1 || ( "$command_name" == configure-ssh && ! -f "$env_file" ) ]]; then
         (umask 077; printf '\nWP_STAGING_SSH_USER=%s\nWP_STAGING_SSH_HOST=%s\nWP_STAGING_WORDPRESS_ROOT=%s\n' \
             "$WP_STAGING_SSH_USER" "$WP_STAGING_SSH_HOST" "$WP_STAGING_WORDPRESS_ROOT" >> "$env_file")
         printf 'Saved staging settings to %s\n' "$env_file"
@@ -162,7 +153,7 @@ case "$command_name" in
         [[ $# -gt 0 ]] || { usage >&2; exit 2; }
         exec npx wp-env run cli wp -- "$@"
         ;;
-    configure-staging)
+    configure-ssh)
         [[ $# -eq 0 ]] || { usage >&2; exit 2; }
         load_staging
         ;;
