@@ -181,6 +181,6 @@ case "$command_name" in
     ssh)
         [[ $# -eq 0 ]] || { usage >&2; exit 2; }
         load_staging
-        exec ssh -o ServerAliveInterval=120 -t "$staging_host" "cd $staging_content && exec \${SHELL:-/bin/bash} -l"
+        exec ssh -o ServerAliveInterval=120 -t "$staging_host" "cd $staging_content && exec /bin/sh -i"
         ;;
 esac
