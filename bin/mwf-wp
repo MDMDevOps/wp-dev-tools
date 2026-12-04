@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' 'Usage from a configured client workspace:' \
+        '  mwf-wp setup' \
+        '  mwf-wp wp <WP-CLI arguments>' \
+        '  mwf-wp configure-staging' \
+        '  mwf-wp pull <plugins|themes|mu-plugins|uploads> [--dry-run]' \
+        '  mwf-wp ssh' \
+        'From the WordPress checkout: mwf-wp bootstrap [--no-interaction]'
+}
+
+check_local_file() {
+    local target="$1"
+    if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+        printf '%s/%s must be a regular file. Inspect the existing path first.\n' "$PWD" "$target" >&2
+        exit 1
+    fi
+}
+
+write_new_file() {
+    local target="$1"
+    (umask 022; set -o noclobber; cat > "$target")
+    printf 'Created %s/%s\n' "$PWD" "$target"
+}
+
+create_htaccess() {
+    check_local_file .htaccess
+    if [[ -f .htaccess ]]; then
+        printf 'Using existing %s/.htaccess\n' "$PWD"
+        return
+    fi
+
+    local image_source=''
+    local site_url_pattern='^https?://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?(/[a-zA-Z0-9._~/-]*)?$'
+    if [[ "${no_interaction:-0}" != 1 && -t 0 ]]; then
+        while true; do
+            IFS= read -r -p 'Image source site URL (e.g. https://example.com, Enter to skip): ' image_source || break
+            if [[ -z "$image_source" || "$image_source" =~ $site_url_pattern ]]; then
+                break
+            fi
+            printf 'Use an http:// or https:// site URL without credentials, a query, or a fragment.\n' >&2
+        done
+    fi
+
+    {
+        if [[ "$image_source" =~ $site_url_pattern ]]; then
+            printf '%s\n' '# Send missing local uploads to the configured image source.' \
+                '<IfModule mod_rewrite.c>' \
+                'RewriteEngine On' \
+                'RewriteCond %{REQUEST_FILENAME} !-f' \
+                'RewriteCond %{REQUEST_FILENAME} !-d' \
+                "RewriteRule ^(wp-content/uploads/.+\\.(avif|gif|ico|jpe?g|png|svg|webp))\$ ${image_source%/}/\$1 [R=302,L,NC]" \
+                '</IfModule>' ''
+        fi
+        printf '%s\n' "$htaccess_template"
+    } | write_new_file .htaccess
+}
+
+command_name="${1:-help}"
+case "$command_name" in
+    help|-h|--help) usage; exit 0 ;;
+    bootstrap|setup|wp|configure-staging|pull|ssh) shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if [[ "$command_name" == bootstrap && "${1:-}" == --no-interaction ]]; then
+    no_interaction=1
+    shift
+fi
+
+if [[ "$command_name" == setup || "$command_name" == bootstrap ]]; then
+    [[ $# -eq 0 ]] || { usage >&2; exit 2; }
+    package_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+    htaccess_template="$(< "$package_dir/templates/htaccess")"
+fi
+
+if [[ "$command_name" == bootstrap ]]; then
+    if [[ ! -f composer.json ]]; then
+        printf 'Run bootstrap from the WordPress checkout containing composer.json.\n' >&2
+        exit 2
+    fi
+    check_local_file .wp-env.json
+    check_local_file .htaccess
+    if [[ ! -f .wp-env.json ]]; then
+        write_new_file .wp-env.json < "$package_dir/templates/wp-env.json"
+    fi
+    create_htaccess
+    exit 0
+fi
+
+client_dir="$PWD"
+site_file="$client_dir/.wp-dev-tools-site"
+if [[ ! -f "$site_file" ]]; then
+    printf 'Missing %s. Run from the client workspace.\n' "$site_file" >&2
+    exit 2
+fi
+
+checkout="$(< "$site_file")"
+if [[ -z "$checkout" || "$checkout" == *$'\n'* || ! -f "$checkout/.wp-env.json" ]]; then
+    printf '%s must contain one path to a checkout with .wp-env.json.\n' "$site_file" >&2
+    exit 2
+fi
+cd -- "$checkout"
+
+staging_setting() {
+    local key="$1" label="$2" pattern="$3"
+    local value="${!key:-}"
+
+    if [[ -z "$value" ]]; then
+        if [[ ! -t 0 ]]; then
+            printf 'Set %s in %s or run mwf-wp configure-staging in a terminal.\n' "$key" "$env_file" >&2
+            exit 2
+        fi
+        while true; do
+            if ! IFS= read -r -p "$label: " value; then
+                printf '\nStaging configuration cancelled.\n' >&2
+                exit 1
+            fi
+            [[ "$value" =~ $pattern ]] && break
+            printf 'Invalid value for %s. Try again.\n' "$key" >&2
+        done
+        printf -v "$key" '%s' "$value"
+        save_settings=1
+    elif [[ ! "$value" =~ $pattern ]]; then
+        printf 'Invalid %s. Correct it in %s or in the environment.\n' "$key" "$env_file" >&2
+        exit 2
+    fi
+}
+
+load_staging() {
+    local env_file="$client_dir/.env" save_settings=0
+    local root_pattern='^(/[a-zA-Z0-9_./-]*|[a-zA-Z0-9_][a-zA-Z0-9_./-]*)$'
+    if [[ -L "$env_file" || ( -e "$env_file" && ! -f "$env_file" ) ]]; then
+        printf 'Expected a regular file at %s.\n' "$env_file" >&2
+        exit 2
+    fi
+    if [[ -f "$env_file" ]]; then
+        source "$env_file"
+    fi
+    staging_setting WP_STAGING_SSH_USER 'Staging SSH username' '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$'
+    staging_setting WP_STAGING_SSH_HOST 'Staging SSH hostname' '^[a-zA-Z0-9][a-zA-Z0-9.-]*$'
+    staging_setting WP_STAGING_WORDPRESS_ROOT \
+        'Staging WordPress root (absolute or relative to the SSH home, no spaces)' "$root_pattern"
+
+    if [[ "$save_settings" == 1 || ( "$command_name" == configure-staging && ! -f "$env_file" ) ]]; then
+        (umask 077; printf '\nWP_STAGING_SSH_USER=%s\nWP_STAGING_SSH_HOST=%s\nWP_STAGING_WORDPRESS_ROOT=%s\n' \
+            "$WP_STAGING_SSH_USER" "$WP_STAGING_SSH_HOST" "$WP_STAGING_WORDPRESS_ROOT" >> "$env_file")
+        printf 'Saved staging settings to %s\n' "$env_file"
+    fi
+
+    staging_host="$WP_STAGING_SSH_USER@$WP_STAGING_SSH_HOST"
+    staging_content="${WP_STAGING_WORDPRESS_ROOT%/}/wp-content"
+}
+
+case "$command_name" in
+    setup)
+        create_htaccess
+        ;;
+    wp)
+        [[ $# -gt 0 ]] || { usage >&2; exit 2; }
+        exec npx wp-env run cli wp -- "$@"
+        ;;
+    configure-staging)
+        [[ $# -eq 0 ]] || { usage >&2; exit 2; }
+        load_staging
+        ;;
+    pull)
+        case "${1:-}" in
+            plugins|themes|mu-plugins|uploads) content_dir="$1"; shift ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        rsync_args=(-rt --omit-dir-times --ignore-existing -e 'ssh -o ServerAliveInterval=120')
+        if [[ $# -eq 1 && "$1" == --dry-run ]]; then
+            rsync_args+=(--dry-run --itemize-changes)
+            shift
+        fi
+        [[ $# -eq 0 ]] || { usage >&2; exit 2; }
+        if [[ -L "$content_dir" || ( -e "$content_dir" && ! -d "$content_dir" ) ]]; then
+            printf 'Expected a local directory at %s/%s.\n' "$PWD" "$content_dir" >&2
+            exit 2
+        fi
+        load_staging
+        if [[ -f .rsyncignore ]]; then
+            rsync_args+=(--exclude-from=.rsyncignore)
+        fi
+        exec rsync "${rsync_args[@]}" -- "$staging_host:$staging_content/$content_dir/" "./$content_dir/"
+        ;;
+    ssh)
+        [[ $# -eq 0 ]] || { usage >&2; exit 2; }
+        load_staging
+        exec ssh -o ServerAliveInterval=120 -t "$staging_host" "cd $staging_content && exec \${SHELL:-/bin/bash} -l"
+        ;;
+esac

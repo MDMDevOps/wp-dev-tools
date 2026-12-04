@@ -1,0 +1,22 @@
+{
+    "$schema": "https://schemas.wp.org/trunk/wp-env.json",
+    "core": null,
+    "autoPort": true,
+    "testsEnvironment": false,
+    "mappings": {
+        "wp-content/themes": "./themes",
+        "wp-content/plugins": "./plugins",
+        "wp-content/mu-plugins": "./mu-plugins",
+        "wp-content/uploads": "./uploads",
+        ".htaccess": ".htaccess"
+    },
+    "config": {
+        "WP_DEBUG": true,
+        "WP_DEBUG_LOG": "wp-content/uploads/debug.log",
+        "WP_DEBUG_DISPLAY": false,
+        "SCRIPT_DEBUG": false,
+        "WP_DEVELOPMENT_MODE": "theme",
+        "WP_ENVIRONMENT_TYPE": "local",
+        "WP_CACHE": false
+    }
+}

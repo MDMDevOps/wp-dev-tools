@@ -1,0 +1,18 @@
+{
+    "name": "mwf/wp-dev-tools",
+    "description": "Shared local WordPress development commands for MWF",
+    "type": "composer-plugin",
+    "require": {
+        "composer-plugin-api": "^2.2"
+    },
+    "autoload": {
+        "psr-4": {
+            "Mwf\\WpDevTools\\": "src/"
+        }
+    },
+    "extra": {
+        "class": "Mwf\\WpDevTools\\BootstrapPlugin",
+        "plugin-optional": true
+    },
+    "bin": ["bin/mwf-wp"]
+}
